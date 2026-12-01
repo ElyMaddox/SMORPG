@@ -118,6 +118,17 @@ def sword(c, x, y, dx, dy, length):
             c.put(x + k, y, HILT)
 
 
+def hair_head(c, cx, cy, rx, ry, fringe_y, back_x):
+    """Paints hair over the skull ellipse: everything above fringe_y and behind back_x."""
+    for y in range(int(cy - ry), int(cy + ry) + 1):
+        for x in range(int(cx - rx), int(cx + rx) + 1):
+            dx, dy = (x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry
+            if dx * dx + dy * dy > 1:
+                continue
+            if y <= fringe_y or x < back_x or (x < back_x + 2 and y < cy + 4):
+                c.put(x, y, shade(HAIR, 1.15) if dx < -0.35 and dy < 0.2 else shade(HAIR, 0.8) if dy > 0.65 else HAIR)
+
+
 def draw_hero(tunic, facing, pose):
     """facing: 'down' | 'up' | 'side' (faces right). pose: idle | walkA | walkB | attack."""
     c = Canvas(F, F)
@@ -185,9 +196,10 @@ def draw_hero(tunic, facing, pose):
         c.ellipse(32, hy, 12, 11, SKIN)
         c.ellipse(32, hy, 13, 11, HAIR, top_only=hy + 7)
     else:
+        # Same skull for skin and hair so the hair sits exactly on the head:
+        # hair covers the top and the back half, the face shows at the front.
         c.ellipse(33, hy, 12, 11, SKIN)
-        c.ellipse(31, hy - 2, 12, 10, HAIR, top_only=hy - 3)
-        c.rect(20, hy - 4, 27, hy + 6, HAIR)
+        hair_head(c, 33, hy, 12, 11, fringe_y=hy - 3, back_x=31)
         c.rect(38, hy + 1, 39, hy + 3, OUTLINE, lit=False)
         c.put(38, hy + 1, (255, 255, 255, 255))
         c.put(45, hy + 2, shade(SKIN, 0.85))
