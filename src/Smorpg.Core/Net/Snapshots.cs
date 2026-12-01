@@ -6,7 +6,7 @@ using Smorpg.Core.Sim;
 
 namespace Smorpg.Core.Net;
 
-public readonly record struct PlayerSnapshot(long PeerId, string Name, Vec2 Position, Facing Facing, int Health, int MaxHealth);
+public readonly record struct PlayerSnapshot(long PeerId, string Name, Vec2 Position, Facing Facing, int Health, int MaxHealth, CharacterClass Class);
 
 public readonly record struct EnemySnapshot(int Id, EnemyKind Kind, Vec2 Position, int Health, int MaxHealth)
 {
@@ -29,11 +29,12 @@ public sealed record CharacterSheet(long PeerId, CharacterData Data);
 /// </summary>
 public static class Codec
 {
-    private const byte SnapshotVersion = 1;
-    private const byte AttackVersion = 1;
+    private const byte SnapshotVersion = 2;
+    private const byte AttackVersion = 2;
+    private const byte ProjectileVersion = 1;
     private const byte CharacterVersion = 1;
     private const byte SheetVersion = 1;
-    private const byte AbilityVersion = 1;
+    private const byte AbilityVersion = 2;
 
     /// <summary>Cap on lists read from the network so a bad packet cannot allocate huge arrays.</summary>
     private const int MaxListLength = 256;
@@ -55,6 +56,7 @@ public static class Codec
                 w.Write((byte)p.Facing);
                 w.Write(p.Health);
                 w.Write(p.MaxHealth);
+                w.Write((byte)p.Class);
             }
             w.Write((ushort)s.Enemies.Length);
             foreach (var e in s.Enemies)
@@ -83,7 +85,7 @@ public static class Codec
         {
             players[i] = new PlayerSnapshot(
                 r.ReadInt64(), r.ReadString(), new Vec2(r.ReadSingle(), r.ReadSingle()),
-                (Facing)r.ReadByte(), r.ReadInt32(), r.ReadInt32());
+                (Facing)r.ReadByte(), r.ReadInt32(), r.ReadInt32(), (CharacterClass)r.ReadByte());
         }
 
         var enemies = new EnemySnapshot[r.ReadUInt16()];
@@ -108,6 +110,7 @@ public static class Codec
             w.Write(e.IsCrit);
             w.Write(e.TargetHealthAfter);
             w.Write(e.Killed);
+            w.Write(e.ProjectileId);
         }
         return ms.ToArray();
     }
@@ -118,8 +121,28 @@ public static class Codec
         byte version = r.ReadByte();
         if (version != AttackVersion)
             throw new InvalidDataException($"Unsupported attack event version {version}.");
-        return new AttackEvent(r.ReadInt64(), r.ReadInt32(), r.ReadInt32(), r.ReadBoolean(), r.ReadInt32(), r.ReadBoolean());
+        return new AttackEvent(r.ReadInt64(), r.ReadInt32(), r.ReadInt32(), r.ReadBoolean(), r.ReadInt32(), r.ReadBoolean(), r.ReadInt32());
     }
+
+    // ---------------- Projectiles ----------------
+
+    public static byte[] Encode(ProjectileSpawn p) => Write(ProjectileVersion, w => WriteProjectile(w, p));
+
+    public static ProjectileSpawn DecodeProjectile(byte[] data) => Read(data, ProjectileVersion, "projectile", ReadProjectile);
+
+    private static void WriteProjectile(BinaryWriter w, ProjectileSpawn p)
+    {
+        w.Write(p.Id);
+        w.Write(p.OwnerPeerId);
+        w.Write((byte)p.Kind);
+        w.Write(p.From.X);
+        w.Write(p.From.Y);
+        w.Write(p.TargetEnemyId);
+        w.Write(p.Speed);
+    }
+
+    private static ProjectileSpawn ReadProjectile(BinaryReader r) => new(
+        r.ReadInt32(), r.ReadInt64(), (ProjectileKind)r.ReadByte(), new Vec2(r.ReadSingle(), r.ReadSingle()), r.ReadInt32(), r.ReadSingle());
 
     // ---------------- Characters ----------------
 
@@ -194,6 +217,8 @@ public static class Codec
         }
         w.Write((byte)e.Buffed.Length);
         foreach (var id in e.Buffed) w.Write(id);
+        w.Write((byte)e.Projectiles.Length);
+        foreach (var p in e.Projectiles) WriteProjectile(w, p);
     });
 
     public static AbilityEvent DecodeAbility(byte[] data) => Read(data, AbilityVersion, "ability event", r =>
@@ -209,7 +234,9 @@ public static class Codec
             heals[i] = new AbilityHeal(r.ReadInt64(), r.ReadInt32(), r.ReadInt32());
         var buffed = new long[r.ReadByte()];
         for (int i = 0; i < buffed.Length; i++) buffed[i] = r.ReadInt64();
-        return new AbilityEvent(caster, id, cooldown, hits, heals, buffed);
+        var projectiles = new ProjectileSpawn[r.ReadByte()];
+        for (int i = 0; i < projectiles.Length; i++) projectiles[i] = ReadProjectile(r);
+        return new AbilityEvent(caster, id, cooldown, hits, heals, buffed, projectiles);
     });
 
     // ---------------- Helpers ----------------

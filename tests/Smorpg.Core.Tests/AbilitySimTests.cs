@@ -1,6 +1,7 @@
 using System.Linq;
 using Smorpg.Core.Net;
 using Smorpg.Core.Progression;
+using Smorpg.Core.Rules;
 using Smorpg.Core.Sim;
 using Xunit;
 
@@ -28,7 +29,7 @@ public class AbilitySimTests
     }
 
     [Fact]
-    public void Single_target_ability_hits_nearest_and_starts_cooldown()
+    public void Single_target_ability_fires_at_nearest_and_starts_cooldown()
     {
         var (sim, p) = World(CharacterClass.Ranger);
         var near = sim.SpawnEnemy(EnemyKind.TrainingDummy, p.Position + new Vec2(100, 0));
@@ -38,11 +39,32 @@ public class AbilitySimTests
 
         Assert.NotNull(e);
         Assert.Equal("ranger.power_shot", e!.AbilityId);
-        Assert.Single(e.Hits);
-        Assert.Equal(near.Id, e.Hits[0].EnemyId);
-        Assert.True(e.Hits[0].Damage > p.Stats.Attack); // 2x multiplier
+        Assert.Empty(e.Hits); // the arrow is still flying
+        var arrow = Assert.Single(e.Projectiles);
+        Assert.Equal(ProjectileKind.Arrow, arrow.Kind);
+        Assert.Equal(near.Id, arrow.TargetEnemyId);
+
+        var landed = FlyAll(sim, from: 0);
+        var hit = Assert.Single(landed);
+        Assert.Equal(arrow.Id, hit.ProjectileId);
+        Assert.True(hit.Damage > p.Stats.Attack); // 2x multiplier
+
         Assert.Null(sim.TryUseAbility(1, 0, now: e.Cooldown - 0.01));
         Assert.NotNull(sim.TryUseAbility(1, 0, now: e.Cooldown));
+    }
+
+    /// <summary>Ticks in 50 ms steps until every projectile has landed; returns the hits.</summary>
+    private static System.Collections.Generic.List<AttackEvent> FlyAll(WorldSim sim, double from)
+    {
+        var hits = new System.Collections.Generic.List<AttackEvent>();
+        double t = from;
+        sim.Tick(t);
+        for (int i = 0; i < 100 && sim.ProjectilesInFlight > 0; i++)
+        {
+            t += 0.05;
+            hits.AddRange(sim.Tick(t));
+        }
+        return hits;
     }
 
     [Fact]
@@ -88,7 +110,9 @@ public class AbilitySimTests
         var e = sim.TryUseAbility(1, slot: 1, now: 0);
 
         Assert.Equal("ranger.multi_shot", e!.AbilityId);
-        Assert.Equal(3, e.Hits.Length);
+        Assert.Equal(3, e.Projectiles.Length);
+        Assert.Equal(3, e.Projectiles.Select(x => x.TargetEnemyId).Distinct().Count());
+        Assert.Equal(3, FlyAll(sim, 0).Count);
     }
 
     [Fact]
@@ -212,7 +236,8 @@ public class AbilitySimTests
         var e = new AbilityEvent(5, "guardian.whirlwind", 7.5,
             new[] { new AbilityHit(1, 20, false, 100, false), new AbilityHit(2, 30, true, 0, true) },
             new[] { new AbilityHeal(5, 12, 90) },
-            new long[] { 5, 6 });
+            new long[] { 5, 6 },
+            new[] { new ProjectileSpawn(9, 5, ProjectileKind.Fireball, new Vec2(10, 20), 3, 260f) });
         Assert.True(e.SameAs(Codec.DecodeAbility(Codec.Encode(e))));
     }
 
@@ -221,10 +246,103 @@ public class AbilitySimTests
     {
         var (sim, p) = World(CharacterClass.Ranger);
         sim.SpawnEnemy(EnemyKind.TrainingDummy, p.Position + new Vec2(120, 0));
-        Assert.NotNull(sim.TryBasicAttack(1, 0));
+        Assert.NotNull(sim.TryAttack(1, 0));
 
         var (gsim, g) = World(CharacterClass.Guardian);
         gsim.SpawnEnemy(EnemyKind.TrainingDummy, g.Position + new Vec2(120, 0));
-        Assert.Null(gsim.TryBasicAttack(1, 0));
+        Assert.Null(gsim.TryAttack(1, 0));
+    }
+
+    [Theory]
+    [InlineData(CharacterClass.Ranger, ProjectileKind.Arrow)]
+    [InlineData(CharacterClass.Mystic, ProjectileKind.Fireball)]
+    public void Ranged_classes_fire_projectiles_that_land_later(CharacterClass cls, ProjectileKind kind)
+    {
+        var (sim, p) = World(cls);
+        var d = sim.SpawnEnemy(EnemyKind.TrainingDummy, p.Position + new Vec2(110, 0));
+
+        var outcome = sim.TryAttack(1, 0)!.Value;
+
+        Assert.Null(outcome.Hit);
+        Assert.Equal(kind, outcome.Projectile!.Value.Kind);
+        Assert.Equal(d.Stats.MaxHealth, d.Health); // nothing yet
+
+        sim.Tick(0);
+        Assert.Empty(sim.Tick(0.05)); // still flying
+        var hits = FlyAll(sim, 0.05);
+        var hit = Assert.Single(hits);
+        Assert.Equal(outcome.Projectile.Value.Id, hit.ProjectileId);
+        Assert.Equal(d.Stats.MaxHealth - hit.Damage, d.Health);
+    }
+
+    [Fact]
+    public void Guardian_hits_instantly_with_no_projectile()
+    {
+        var (sim, p) = World(CharacterClass.Guardian);
+        sim.SpawnEnemy(EnemyKind.TrainingDummy, p.Position + new Vec2(40, 0));
+        var outcome = sim.TryAttack(1, 0)!.Value;
+        Assert.NotNull(outcome.Hit);
+        Assert.Null(outcome.Projectile);
+        Assert.Equal(0, outcome.Hit!.Value.ProjectileId);
+    }
+
+    [Fact]
+    public void Projectile_fizzles_if_its_target_is_already_down()
+    {
+        var (sim, p) = World(CharacterClass.Mystic);
+        var d = sim.SpawnEnemy(EnemyKind.TrainingDummy, p.Position + new Vec2(120, 0));
+        sim.TryAttack(1, 0);
+        sim.TryAttack(1, CombatRules.BasicAttackCooldown); // second fireball on the way
+
+        // Something else finishes the dummy before the fireballs arrive.
+        var guardian = Character.Create("G", CharacterClass.Guardian);
+        guardian.SetLevel(50);
+        var g = sim.AddPlayer(2, guardian.ToData());
+        for (int i = 0; i < 10; i++) sim.ApplyMove(2, d.Position + new Vec2(-30, 0), Facing.Right, i * 0.5);
+        double t = 5;
+        while (d.IsAlive) { sim.TryAttack(2, t); t += 1; }
+
+        var hits = FlyAll(sim, t);
+        Assert.Empty(hits);
+        Assert.Equal(0, sim.ProjectilesInFlight);
+    }
+
+    [Fact]
+    public void A_killing_projectile_gives_xp()
+    {
+        var c = Character.Create("R", CharacterClass.Ranger);
+        c.SetLevel(30); // big enough to one-shot a dummy with Power Shot
+        var sim = new WorldSim(seed: 1);
+        var p = sim.AddPlayer(1, c.ToData());
+        var d = sim.SpawnEnemy(EnemyKind.TrainingDummy, p.Position + new Vec2(100, 0));
+        int xpBefore = p.Character.Xp;
+
+        double t = 0;
+        while (d.IsAlive && t < 60)
+        {
+            sim.TryAttack(1, t);
+            FlyAll(sim, t);
+            t += 1;
+        }
+
+        Assert.False(d.IsAlive);
+        Assert.Equal(xpBefore + WorldSim.DummyXp, p.Character.Xp);
+    }
+
+    [Fact]
+    public void Projectile_and_attack_events_round_trip_through_codec()
+    {
+        var spawn = new ProjectileSpawn(4, 2, ProjectileKind.Arrow, new Vec2(1.5f, -2), 7, 420f);
+        Assert.Equal(spawn, Codec.DecodeProjectile(Codec.Encode(spawn)));
+        var hit = new AttackEvent(2, 7, 30, false, 90, false, ProjectileId: 4);
+        Assert.Equal(hit, Codec.DecodeAttack(Codec.Encode(hit)));
+    }
+
+    [Fact]
+    public void Snapshot_carries_each_players_class()
+    {
+        var (sim, _) = World(CharacterClass.Mystic);
+        var snap = Codec.DecodeSnapshot(Codec.Encode(sim.CreateSnapshot()));
+        Assert.Equal(CharacterClass.Mystic, snap.Players[0].Class);
     }
 }

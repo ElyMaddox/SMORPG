@@ -1,5 +1,6 @@
 using Godot;
 using Smorpg.Core;
+using Smorpg.Core.Progression;
 
 namespace Smorpg.Game.Presentation;
 
@@ -21,9 +22,9 @@ public partial class PlayerView : Node2D
     private Vector2 _lastPosition;
 
     // Godot needs a parameterless constructor (for example on hot reload).
-    public PlayerView() : this(0, "", false) { }
+    public PlayerView() : this(0, "", false, CharacterClass.Guardian) { }
 
-    public PlayerView(long peerId, string name, bool isLocal)
+    public PlayerView(long peerId, string name, bool isLocal, CharacterClass cls)
     {
         _isLocal = isLocal;
         Name = $"Player_{peerId}";
@@ -32,7 +33,7 @@ public partial class PlayerView : Node2D
         int variant = peerId == 1 ? 0 : (int)(1 + (peerId % (Sprites.HeroVariants - 1)));
         _sprite = new Sprite2D
         {
-            Texture = Sprites.Hero(variant),
+            Texture = Sprites.Hero(cls, variant),
             Hframes = Sprites.HeroColumns,
             Vframes = Sprites.HeroRows,
             Offset = new Vector2(0, -Sprites.FeetOffset),

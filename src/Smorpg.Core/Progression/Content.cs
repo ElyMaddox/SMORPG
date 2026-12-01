@@ -11,6 +11,14 @@ public enum CharacterClass : byte
     Mystic = 2,
 }
 
+/// <summary>What a ranged attack fires. Melee attacks hit instantly.</summary>
+public enum ProjectileKind : byte
+{
+    None = 0,
+    Arrow = 1,
+    Fireball = 2,
+}
+
 public sealed record ClassDef(
     CharacterClass Id,
     string Name,
@@ -22,7 +30,8 @@ public sealed record ClassDef(
     int HealthPerLevel,
     int ArmorBonus,
     float BasicAttackRange,
-    AttributeKind[] AutoSpendPattern);
+    AttributeKind[] AutoSpendPattern,
+    ProjectileKind BasicProjectile = ProjectileKind.None);
 
 /// <summary>Who or what an ability affects.</summary>
 public enum AbilityTargeting : byte
@@ -61,7 +70,8 @@ public sealed record AbilityDef(
     float HealPctOfMax = 0,
     BuffKind Buff = BuffKind.None,
     float BuffAmount = 0,
-    double BuffSeconds = 0)
+    double BuffSeconds = 0,
+    ProjectileKind Projectile = ProjectileKind.None)
 {
     public bool DealsDamage => DamageMultiplier > 0;
     public bool Heals => HealScale > 0 || HealPctOfMax > 0;
@@ -118,14 +128,16 @@ public static class GameContent
         "Bow. Hits hard from a safe distance and lands lots of critical hits.",
         new AttributeSet(Str: 9, Dex: 14, Con: 10, Int: 8, Wis: 9, Cha: 10),
         AttributeKind.Dexterity, BaseHealth: 45, HealthPerLevel: 9, ArmorBonus: 1, BasicAttackRange: 150f,
-        new[] { AttributeKind.Dexterity, AttributeKind.Dexterity, AttributeKind.Constitution, AttributeKind.Dexterity, AttributeKind.Charisma });
+        new[] { AttributeKind.Dexterity, AttributeKind.Dexterity, AttributeKind.Constitution, AttributeKind.Dexterity, AttributeKind.Charisma },
+        ProjectileKind.Arrow);
 
     public static readonly ClassDef Mystic = new(
         CharacterClass.Mystic, "Mystic", "Healer",
         "Staff. Heals and buffs the party, and burns groups with fire.",
         new AttributeSet(Str: 7, Dex: 9, Con: 9, Int: 13, Wis: 13, Cha: 9),
         AttributeKind.Intelligence, BaseHealth: 40, HealthPerLevel: 8, ArmorBonus: 0, BasicAttackRange: 130f,
-        new[] { AttributeKind.Wisdom, AttributeKind.Intelligence, AttributeKind.Constitution, AttributeKind.Wisdom, AttributeKind.Intelligence });
+        new[] { AttributeKind.Wisdom, AttributeKind.Intelligence, AttributeKind.Constitution, AttributeKind.Wisdom, AttributeKind.Intelligence },
+        ProjectileKind.Fireball);
 
     public static readonly IReadOnlyList<ClassDef> Classes = new[] { Guardian, Ranger, Mystic };
 
@@ -167,10 +179,10 @@ public static class GameContent
         // Ranger
         new("ranger.power_shot", "Power Shot", CharacterClass.Ranger, 1,
             "A charged arrow that hits the nearest enemy very hard.",
-            AbilityTargeting.NearestEnemy, Cooldown: 5, Range: 200, DamageMultiplier: 2.0f),
+            AbilityTargeting.NearestEnemy, Cooldown: 5, Range: 200, DamageMultiplier: 2.0f, Projectile: ProjectileKind.Arrow),
         new("ranger.multi_shot", "Multi-Shot", CharacterClass.Ranger, 4,
             "Fire at the three nearest enemies at once.",
-            AbilityTargeting.NearestEnemy, Cooldown: 7, Range: 180, MaxTargets: 3, DamageMultiplier: 1.0f),
+            AbilityTargeting.NearestEnemy, Cooldown: 7, Range: 180, MaxTargets: 3, DamageMultiplier: 1.0f, Projectile: ProjectileKind.Arrow),
         new("ranger.volley", "Volley", CharacterClass.Ranger, 8,
             "Arrows rain down around the nearest enemy.",
             AbilityTargeting.NearestEnemy, Cooldown: 10, Range: 200, Radius: 70, DamageMultiplier: 1.3f),
@@ -187,7 +199,7 @@ public static class GameContent
         // Mystic
         new("mystic.firebolt", "Firebolt", CharacterClass.Mystic, 1,
             "Hurl a bolt of fire at the nearest enemy.",
-            AbilityTargeting.NearestEnemy, Cooldown: 4, Range: 180, DamageMultiplier: 1.8f),
+            AbilityTargeting.NearestEnemy, Cooldown: 4, Range: 180, DamageMultiplier: 1.8f, Projectile: ProjectileKind.Fireball),
         new("mystic.mending_circle", "Mending Circle", CharacterClass.Mystic, 4,
             "Heal yourself and every ally near you.",
             AbilityTargeting.AroundSelf, Cooldown: 10, Radius: 140, HealScale: 1.5f),

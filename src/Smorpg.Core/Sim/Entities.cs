@@ -77,14 +77,41 @@ public sealed class EnemyState
     internal double RespawnAt { get; set; }
 }
 
-/// <summary>A resolved hit, broadcast by the host so every client can show it.</summary>
+/// <summary>
+/// A resolved hit, broadcast by the host so every client can show it.
+/// ProjectileId is 0 for a melee hit, otherwise the arrow or fireball that landed.
+/// </summary>
 public readonly record struct AttackEvent(
     long AttackerPeerId,
     int TargetEnemyId,
     int Damage,
     bool IsCrit,
     int TargetHealthAfter,
-    bool Killed);
+    bool Killed,
+    int ProjectileId = 0);
+
+/// <summary>An arrow or fireball the host just fired. Clients fly it towards the target for show.</summary>
+public readonly record struct ProjectileSpawn(int Id, long OwnerPeerId, ProjectileKind Kind, Vec2 From, int TargetEnemyId, float Speed);
+
+/// <summary>What a basic attack did: a melee hit lands now, a ranged attack fires a projectile.</summary>
+public readonly record struct AttackOutcome(AttackEvent? Hit, ProjectileSpawn? Projectile);
+
+/// <summary>Host-side state of a projectile in flight. It homes in on its target, so it never misses.</summary>
+internal sealed class ProjectileState
+{
+    public int Id;
+    public long OwnerPeerId;
+    public ProjectileKind Kind;
+    public Vec2 Position;
+    public int TargetEnemyId;
+    public float Speed;
+    /// <summary>The shooter's stats when it fired, so it still lands if they leave.</summary>
+    public Rules.Stats Stats;
+    public float Multiplier = 1f;
+    public float BonusPct;
+    public double StunSeconds;
+    public double ExpiresAt;
+}
 
 /// <summary>One enemy hit by an ability.</summary>
 public readonly record struct AbilityHit(int EnemyId, int Damage, bool IsCrit, int HealthAfter, bool Killed);
@@ -99,11 +126,13 @@ public sealed record AbilityEvent(
     double Cooldown,
     AbilityHit[] Hits,
     AbilityHeal[] Heals,
-    long[] Buffed)
+    long[] Buffed,
+    ProjectileSpawn[] Projectiles)
 {
     public bool SameAs(AbilityEvent o) =>
         CasterPeerId == o.CasterPeerId && AbilityId == o.AbilityId && Cooldown == o.Cooldown
         && System.Linq.Enumerable.SequenceEqual(Hits, o.Hits)
         && System.Linq.Enumerable.SequenceEqual(Heals, o.Heals)
-        && System.Linq.Enumerable.SequenceEqual(Buffed, o.Buffed);
+        && System.Linq.Enumerable.SequenceEqual(Buffed, o.Buffed)
+        && System.Linq.Enumerable.SequenceEqual(Projectiles, o.Projectiles);
 }

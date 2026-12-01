@@ -166,3 +166,10 @@ public class WorldSimTests
         Assert.Contains(rolls, r => !r.IsCrit);
     }
 }
+
+internal static class WorldSimTestExtensions
+{
+    /// <summary>Basic attack for melee tests: the immediate hit, if any.</summary>
+    public static AttackEvent? TryBasicAttack(this WorldSim sim, long peerId, double now) =>
+        sim.TryAttack(peerId, now)?.Hit;
+}

@@ -22,6 +22,7 @@ public partial class WorldView : Node2D
     private readonly Dictionary<long, PlayerView> _players = new();
     private readonly Dictionary<int, EnemyView> _enemies = new();
     private readonly Dictionary<long, (int Level, string ClassName)> _info = new();
+    private readonly Dictionary<int, ProjectileView> _projectiles = new();
     private Node2D _entities = null!;
     private Node2D _effects = null!;
     private Camera2D _camera = null!;
@@ -104,7 +105,7 @@ public partial class WorldView : Node2D
             bool isLocal = p.PeerId == _localPeer;
             if (!_players.TryGetValue(p.PeerId, out var view))
             {
-                view = new PlayerView(p.PeerId, p.Name, isLocal) { Position = p.Position.ToGodot() };
+                view = new PlayerView(p.PeerId, p.Name, isLocal, p.Class) { Position = p.Position.ToGodot() };
                 _players.Add(p.PeerId, view);
                 _entities.AddChild(view);
                 if (_info.TryGetValue(p.PeerId, out var info)) view.SetInfo(info.Level, info.ClassName);
@@ -151,8 +152,15 @@ public partial class WorldView : Node2D
     public void ShowAttack(AttackEvent hit)
     {
         _enemies.TryGetValue(hit.TargetEnemyId, out var enemy);
-        if (_players.TryGetValue(hit.AttackerPeerId, out var attacker))
+        if (hit.ProjectileId != 0)
+        {
+            // An arrow or fireball landed: the shooter already played the attack when it fired.
+            if (_projectiles.Remove(hit.ProjectileId, out var proj)) proj.Impact();
+        }
+        else if (_players.TryGetValue(hit.AttackerPeerId, out var attacker))
+        {
             attacker.PlayAttack(enemy?.Position);
+        }
 
         if (enemy is null) return;
         enemy.PlayHit(hit.TargetHealthAfter);
@@ -161,6 +169,25 @@ public partial class WorldView : Node2D
             Position = enemy.Position + new Vector2((float)GD.RandRange(-8, 8), -56),
         };
         _effects.AddChild(number);
+    }
+
+    /// <summary>
+    /// The host fired an arrow or fireball. We fly it towards its target for
+    /// show; the host decides when and whether it hits.
+    /// </summary>
+    public void SpawnProjectile(ProjectileSpawn spawn, bool playShooterAnimation = true)
+    {
+        _enemies.TryGetValue(spawn.TargetEnemyId, out var target);
+        if (playShooterAnimation && _players.TryGetValue(spawn.OwnerPeerId, out var shooter))
+            shooter.PlayAttack(target?.Position);
+
+        var view = new ProjectileView(spawn.Kind, spawn.Speed, target) { Position = spawn.From.ToGodot() };
+        view.TreeExited += () =>
+        {
+            if (_projectiles.TryGetValue(spawn.Id, out var v) && v == view) _projectiles.Remove(spawn.Id);
+        };
+        _projectiles[spawn.Id] = view;
+        _effects.AddChild(view);
     }
 
     /// <summary>Level and class for a player's name tag. May arrive before the player is drawn.</summary>
@@ -190,6 +217,9 @@ public partial class WorldView : Node2D
         _players.TryGetValue(e.CasterPeerId, out var caster);
 
         EnemyView? firstTarget = null;
+        for (int i = 0; i < e.Projectiles.Length; i++)
+            SpawnProjectile(e.Projectiles[i], playShooterAnimation: i == 0);
+
         foreach (var hit in e.Hits)
         {
             if (!_enemies.TryGetValue(hit.EnemyId, out var enemy)) continue;

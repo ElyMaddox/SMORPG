@@ -26,7 +26,7 @@ BELT = (143, 86, 59)
 STEEL = (203, 219, 252)
 HILT = (223, 113, 38)
 
-# Tunic colours, one per player slot (host is slot 0).
+# Accent colours, one per player slot (host is slot 0).
 TUNICS = [
     (91, 110, 225),   # blue
     (172, 50, 50),    # red
@@ -118,103 +118,378 @@ def sword(c, x, y, dx, dy, length):
             c.put(x + k, y, HILT)
 
 
-def hair_head(c, cx, cy, rx, ry, fringe_y, back_x):
-    """Paints hair over the skull ellipse: everything above fringe_y and behind back_x."""
+def hair_head(c, cx, cy, rx, ry, fringe_y, back_x, color=HAIR):
+    """Paints hair (or a hood) over the skull ellipse: everything above fringe_y and behind back_x."""
     for y in range(int(cy - ry), int(cy + ry) + 1):
         for x in range(int(cx - rx), int(cx + rx) + 1):
             dx, dy = (x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry
             if dx * dx + dy * dy > 1:
                 continue
             if y <= fringe_y or x < back_x or (x < back_x + 2 and y < cy + 4):
-                c.put(x, y, shade(HAIR, 1.15) if dx < -0.35 and dy < 0.2 else shade(HAIR, 0.8) if dy > 0.65 else HAIR)
+                c.put(x, y, shade(color, 1.15) if dx < -0.35 and dy < 0.2 else shade(color, 0.8) if dy > 0.65 else color)
 
 
-def draw_hero(tunic, facing, pose):
-    """facing: 'down' | 'up' | 'side' (faces right). pose: idle | walkA | walkB | attack."""
-    c = Canvas(F, F)
-    leg_l = leg_r = 0
-    if pose == "walkA":
-        leg_l, leg_r = -2, 1
-    elif pose == "walkB":
-        leg_l, leg_r = 1, -2
-    bob = -1 if pose in ("walkA", "walkB") else 0
+# ---------------------------------------------------------------- classes
+#
+# Each class has its own body, headgear and weapon. The player colour is an
+# accent (tabard, scarf or robe trim) so friends of the same class still look
+# different.
 
-    # legs + boots
+ARMOR = (155, 173, 183)
+WOOD = (143, 86, 59)
+DARK_WOOD = (102, 57, 49)
+LEATHER = (118, 84, 58)
+RANGER_GREEN = (55, 120, 72)
+HOOD_GREEN = (75, 140, 80)
+ROBE = (63, 63, 116)
+HAT = (50, 50, 96)
+GOLD = (251, 242, 54)
+FLAME = (255, 155, 61)
+FLAME_CORE = (255, 236, 150)
+STRING = (230, 230, 210)
+
+
+def shield(c, x0, y0, x1, y1, accent):
+    """A kite shield: steel rim, painted face, small emblem."""
+    c.rect(x0, y0, x1, y1, ARMOR)
+    c.rect(x0 + 1, y0 + 1, x1 - 1, y1 - 2, accent)
+    mx = (x0 + x1) // 2
+    my = (y0 + y1) // 2
+    for k in range(-2, 3):
+        c.put(mx, my + k, GOLD)
+        c.put(mx + k, my - 1, GOLD)
+    # pointed bottom
+    c.put(mx, y1 + 1, ARMOR)
+    c.rect(mx - 1, y1, mx + 1, y1, ARMOR, lit=False)
+
+
+def bow_vertical(c, x, y0, y1, facing_right=True, drawn=False):
+    """A bow standing upright; the belly bulges to the front. Drawn: string pulled back with an arrow."""
+    h = y1 - y0
+    for i in range(h + 1):
+        t = i / h
+        bulge = int(round(4 * (1 - (2 * t - 1) ** 2)))
+        bx = x + (bulge if facing_right else -bulge)
+        c.put(bx, y0 + i, WOOD)
+        c.put(bx + (1 if facing_right else -1), y0 + i, DARK_WOOD)
+    mid = (y0 + y1) // 2
+    pull = -6 if drawn else 0
+    sx = x + (pull if facing_right else -pull)
+    for i in range(h + 1):
+        y = y0 + i
+        t = abs(y - mid) / (h / 2)
+        c.put(int(round(sx + (x - sx) * t)), y, STRING)
+    if drawn:
+        d = 1 if facing_right else -1
+        for k in range(15):
+            c.put(sx + d * k, mid, WOOD)
+        c.put(sx + d * 15, mid, STEEL)
+        c.put(sx + d * 16, mid, STEEL)
+        c.put(sx + d * 15, mid - 1, STEEL)
+        c.put(sx + d * 15, mid + 1, STEEL)
+        c.put(sx, mid - 1, (217, 87, 99))
+        c.put(sx, mid + 1, (217, 87, 99))
+
+
+def bow_horizontal(c, y, x0, x1, facing_down=True, drawn=False):
+    """A bow held flat in front (facing down or up)."""
+    w = x1 - x0
+    d = 1 if facing_down else -1
+    for i in range(w + 1):
+        t = i / w
+        bulge = int(round(3 * (1 - (2 * t - 1) ** 2)))
+        c.put(x0 + i, y + d * bulge, WOOD)
+        c.put(x0 + i, y + d * bulge + d, DARK_WOOD)
+    mid = (x0 + x1) // 2
+    sy = y - d * (5 if drawn else 0)
+    for i in range(w + 1):
+        x = x0 + i
+        t = abs(x - mid) / (w / 2)
+        c.put(x, int(round(sy + (y - sy) * t)), STRING)
+    if drawn:
+        for k in range(14):
+            c.put(mid, sy + d * k, WOOD)
+        for k in (13, 14, 15):
+            c.put(mid, sy + d * k, STEEL)
+        c.put(mid - 1, sy + d * 13, STEEL)
+        c.put(mid + 1, sy + d * 13, STEEL)
+
+
+def quiver(c, x0, y0, x1, y1):
+    c.rect(x0, y0, x1, y1, LEATHER)
+    for i, col in enumerate(((217, 87, 99), (238, 238, 238), (217, 87, 99))):
+        c.put(x0 + i, y0 - 1, col)
+        c.put(x0 + i, y0 - 2, col)
+
+
+def staff(c, x, y_top, y_bottom, glow=False):
+    """A wooden staff with a burning orb on top."""
+    c.rect(x, y_top + 3, x + 1, y_bottom, WOOD)
+    r = 4 if glow else 3
+    c.ellipse(x + 1, y_top, r, r, FLAME)
+    c.ellipse(x + 1, y_top, r - 2, r - 2, FLAME_CORE, lit=False)
+
+
+def staff_horizontal(c, y, x_back, x_tip, glow=False):
+    lo, hi = sorted((x_back, x_tip))
+    c.rect(lo, y, hi, y + 1, WOOD)
+    r = 4 if glow else 3
+    c.ellipse(x_tip, y, r, r, FLAME)
+    c.ellipse(x_tip, y, r - 2, r - 2, FLAME_CORE, lit=False)
+
+
+def legs(c, facing, leg_l, leg_r, color=BOOT):
     if facing == "side":
-        c.rect(28 + leg_l, 46, 31 + leg_l, 57, BOOT)
-        c.rect(33 + leg_r, 46, 36 + leg_r, 57, shade(BOOT, 0.85))
+        c.rect(28 + leg_l, 46, 31 + leg_l, 57, color)
+        c.rect(33 + leg_r, 46, 36 + leg_r, 57, shade(color, 0.85))
     else:
-        c.rect(26, 46, 30, 57 + min(0, leg_l), BOOT)
-        c.rect(34, 46, 38, 57 + min(0, leg_r), BOOT)
+        c.rect(26, 46, 30, 57 + min(0, leg_l), color)
+        c.rect(34, 46, 38, 57 + min(0, leg_r), color)
 
-    # body
-    c.rect(22, 31 + bob, 42, 48 + bob, tunic)
-    c.rect(22, 44 + bob, 42, 45 + bob, BELT, lit=False)
-    c.put(32, 44 + bob, (251, 242, 54))
-    c.put(32, 45 + bob, (251, 242, 54))
 
-    # arms
-    attack = pose == "attack"
-    if facing == "side":
-        if attack:
-            c.rect(36, 33 + bob, 48, 37 + bob, tunic)
-            c.rect(49, 33 + bob, 51, 37 + bob, SKIN)
-            sword(c, 52, 35 + bob, 1, 0, 11)
-        else:
-            c.rect(30, 33 + bob, 35, 44 + bob, shade(tunic, 0.9))
-            c.rect(30, 45 + bob, 35, 47 + bob, SKIN)
-            sword(c, 35, 46 + bob, 1, 1, 9)
-    else:
-        c.rect(17, 32 + bob, 21, 43 + bob, tunic)
-        c.rect(17, 44 + bob, 21, 46 + bob, SKIN)
-        if attack and facing == "down":
-            c.rect(43, 32 + bob, 47, 40 + bob, tunic)
-            c.rect(43, 41 + bob, 47, 43 + bob, SKIN)
-            sword(c, 45, 44 + bob, 0, 1, 14)
-        elif attack and facing == "up":
-            c.rect(43, 26 + bob, 47, 34 + bob, tunic)
-            c.rect(43, 23 + bob, 47, 25 + bob, SKIN)
-            sword(c, 45, 22 + bob, 0, -1, 14)
-        else:
-            c.rect(43, 32 + bob, 47, 43 + bob, tunic)
-            c.rect(43, 44 + bob, 47, 46 + bob, SKIN)
-            sword(c, 45, 46 + bob, 0, 1, 9)
-
-    # head
-    hy = 21 + bob
+def face(c, facing, hy):
+    """Eyes on a skin ellipse that is already drawn."""
     if facing == "down":
-        c.ellipse(32, hy, 12, 11, SKIN)
-        c.ellipse(32, hy - 2, 13, 10, HAIR, top_only=hy - 4)
-        c.rect(20, hy - 4, 22, hy + 4, HAIR)
-        c.rect(42, hy - 4, 44, hy + 4, HAIR)
         for ex in (27, 36):
             c.rect(ex, hy + 1, ex + 1, hy + 3, OUTLINE, lit=False)
             c.put(ex, hy + 1, (255, 255, 255, 255))
-        c.put(25, hy + 5, shade(SKIN, 0.88))
-        c.put(39, hy + 5, shade(SKIN, 0.88))
-    elif facing == "up":
-        c.ellipse(32, hy, 12, 11, SKIN)
-        c.ellipse(32, hy, 13, 11, HAIR, top_only=hy + 7)
-    else:
-        # Same skull for skin and hair so the hair sits exactly on the head:
-        # hair covers the top and the back half, the face shows at the front.
-        c.ellipse(33, hy, 12, 11, SKIN)
-        hair_head(c, 33, hy, 12, 11, fringe_y=hy - 3, back_x=31)
+    elif facing == "side":
         c.rect(38, hy + 1, 39, hy + 3, OUTLINE, lit=False)
         c.put(38, hy + 1, (255, 255, 255, 255))
-        c.put(45, hy + 2, shade(SKIN, 0.85))
+
+
+def draw_guardian(accent, facing, pose, leg_l, leg_r, bob):
+    c = Canvas(F, F)
+    attack = pose == "attack"
+    hy = 21 + bob
+
+    if facing == "up":  # shield on the back
+        legs(c, facing, leg_l, leg_r, shade(ARMOR, 0.7))
+        c.rect(21, 30 + bob, 43, 48 + bob, ARMOR)
+        shield(c, 25, 31 + bob, 39, 45 + bob, accent)
+    else:
+        legs(c, facing, leg_l, leg_r, shade(ARMOR, 0.7))
+        c.rect(21, 30 + bob, 43, 48 + bob, ARMOR)
+        c.rect(29, 31 + bob, 35, 48 + bob, accent)  # tabard
+        c.rect(21, 44 + bob, 43, 45 + bob, BELT, lit=False)
+
+    if facing == "side":
+        if attack:
+            c.rect(36, 33 + bob, 48, 37 + bob, ARMOR)
+            sword(c, 50, 35 + bob, 1, 0, 12)
+            shield(c, 24, 32 + bob, 30, 46 + bob, accent)
+        else:
+            sword(c, 30, 46 + bob, 1, 1, 9)
+            shield(c, 40, 31 + bob, 47, 47 + bob, accent)
+    elif facing == "down":
+        shield(c, 11, 31 + bob, 22, 46 + bob, accent)
+        if attack:
+            c.rect(43, 32 + bob, 47, 42 + bob, ARMOR)
+            sword(c, 45, 44 + bob, 0, 1, 15)
+        else:
+            c.rect(43, 32 + bob, 47, 43 + bob, ARMOR)
+            sword(c, 45, 46 + bob, 0, 1, 9)
+    else:  # up
+        c.rect(17, 32 + bob, 21, 43 + bob, ARMOR)
+        if attack:
+            c.rect(43, 26 + bob, 47, 34 + bob, ARMOR)
+            sword(c, 45, 22 + bob, 0, -1, 15)
+        else:
+            c.rect(43, 32 + bob, 47, 43 + bob, ARMOR)
+            sword(c, 45, 46 + bob, 0, 1, 9)
+
+    # Helmet with a crest in the player colour.
+    if facing == "down":
+        c.ellipse(32, hy, 12, 11, SKIN)
+        c.ellipse(32, hy - 1, 13, 11, ARMOR, top_only=hy - 2)
+        c.rect(19, hy - 2, 22, hy + 6, ARMOR)
+        c.rect(42, hy - 2, 45, hy + 6, ARMOR)
+        c.rect(31, hy - 13, 33, hy - 9, accent)
+        face(c, facing, hy)
+    elif facing == "up":
+        c.ellipse(32, hy, 13, 11, ARMOR)
+        c.rect(31, hy - 13, 33, hy - 9, accent)
+    else:
+        c.ellipse(33, hy, 12, 11, SKIN)
+        hair_head(c, 33, hy, 12, 11, fringe_y=hy - 2, back_x=30, color=ARMOR)
+        c.rect(30, hy - 13, 33, hy - 10, accent)
+        face(c, facing, hy)
 
     c.outline()
     c.shadow(32, 59, 13, 3)
     return c.img
 
 
-def build_hero_sheet(tunic):
+def draw_ranger(accent, facing, pose, leg_l, leg_r, bob):
+    c = Canvas(F, F)
+    attack = pose == "attack"
+    hy = 21 + bob
+
+    if facing == "down":
+        quiver(c, 40, 26 + bob, 43, 38 + bob)  # peeks over the shoulder
+    legs(c, facing, leg_l, leg_r, LEATHER)
+    c.rect(22, 31 + bob, 42, 48 + bob, RANGER_GREEN)
+    c.rect(22, 44 + bob, 42, 45 + bob, BELT, lit=False)
+    c.rect(24, 30 + bob, 40, 32 + bob, accent)  # scarf
+
+    if facing == "side":
+        quiver(c, 20, 30 + bob, 24, 42 + bob)
+        if attack:
+            c.rect(36, 33 + bob, 46, 37 + bob, RANGER_GREEN)
+            bow_vertical(c, 48, 24 + bob, 48 + bob, facing_right=True, drawn=True)
+        else:
+            c.rect(30, 33 + bob, 35, 44 + bob, shade(RANGER_GREEN, 0.9))
+            c.rect(30, 45 + bob, 35, 47 + bob, SKIN)
+            bow_vertical(c, 37, 28 + bob, 52 + bob, facing_right=True)
+    elif facing == "down":
+        c.rect(17, 32 + bob, 21, 43 + bob, RANGER_GREEN)
+        c.rect(17, 44 + bob, 21, 46 + bob, SKIN)
+        if attack:
+            c.rect(43, 32 + bob, 47, 40 + bob, RANGER_GREEN)
+            bow_horizontal(c, 46 + bob, 20, 44, facing_down=True, drawn=True)
+        else:
+            c.rect(43, 32 + bob, 47, 43 + bob, RANGER_GREEN)
+            c.rect(43, 44 + bob, 47, 46 + bob, SKIN)
+            bow_vertical(c, 48, 28 + bob, 52 + bob, facing_right=True)
+    else:  # up
+        c.rect(17, 32 + bob, 21, 43 + bob, RANGER_GREEN)
+        c.rect(43, 32 + bob, 47, 43 + bob, RANGER_GREEN)
+        quiver(c, 33, 27 + bob, 37, 42 + bob)
+        if not attack:
+            bow_vertical(c, 16, 28 + bob, 52 + bob, facing_right=False)
+
+    # Hood.
+    if facing == "down":
+        c.ellipse(32, hy, 12, 11, SKIN)
+        c.ellipse(32, hy - 1, 14, 12, HOOD_GREEN, top_only=hy - 3)
+        c.rect(18, hy - 3, 22, hy + 8, HOOD_GREEN)
+        c.rect(42, hy - 3, 46, hy + 8, HOOD_GREEN)
+        face(c, facing, hy)
+    elif facing == "up":
+        c.ellipse(32, hy, 14, 12, HOOD_GREEN)
+        c.rect(30, hy + 9, 34, hy + 12, HOOD_GREEN)
+        if attack:  # bow raised above the head, in front of the hood
+            bow_horizontal(c, 12 + bob, 20, 44, facing_down=False, drawn=True)
+    else:
+        c.ellipse(33, hy, 12, 11, SKIN)
+        hair_head(c, 33, hy, 13, 12, fringe_y=hy - 3, back_x=32, color=HOOD_GREEN)
+        c.rect(19, hy + 2, 23, hy + 9, HOOD_GREEN)
+        face(c, facing, hy)
+
+    c.outline()
+    c.shadow(32, 59, 13, 3)
+    return c.img
+
+
+def draw_mystic(accent, facing, pose, leg_l, leg_r, bob):
+    c = Canvas(F, F)
+    attack = pose == "attack"
+    hy = 23 + bob
+
+    # Long robe hides the legs; only the shoe tips move.
+    if facing == "side":
+        c.rect(28 + leg_l, 55, 32 + leg_l, 57, BOOT)
+        c.rect(33 + leg_r, 55, 37 + leg_r, 57, shade(BOOT, 0.85))
+    else:
+        c.rect(25, 55, 30, 57 + min(0, leg_l), BOOT)
+        c.rect(34, 55, 39, 57 + min(0, leg_r), BOOT)
+    c.rect(22, 32 + bob, 42, 55, ROBE)
+    c.rect(22, 53, 42, 55, accent, lit=False)  # hem
+    c.rect(30, 32 + bob, 34, 53, shade(accent, 0.9))  # front trim
+    c.rect(22, 44 + bob, 42, 45 + bob, GOLD, lit=False)  # sash
+
+    if facing == "side":
+        if attack:
+            c.rect(36, 34 + bob, 45, 38 + bob, ROBE)
+            staff_horizontal(c, 36 + bob, 30, 55, glow=True)
+        else:
+            c.rect(31, 34 + bob, 36, 45 + bob, shade(ROBE, 0.9))
+            c.rect(37, 41 + bob, 39, 43 + bob, SKIN)
+            staff(c, 40, 16 + bob, 57)
+    elif facing == "down":
+        c.rect(17, 33 + bob, 21, 44 + bob, ROBE)
+        c.rect(17, 45 + bob, 21, 47 + bob, SKIN)
+        c.rect(43, 33 + bob, 47, 42 + bob, ROBE)
+        c.rect(43, 43 + bob, 47, 45 + bob, SKIN)
+        staff(c, 47, (12 if attack else 18) + bob, 57, glow=attack)
+    else:  # up
+        c.rect(17, 33 + bob, 21, 44 + bob, ROBE)
+        c.rect(43, 33 + bob, 47, 44 + bob, ROBE)
+        staff(c, 15, (12 if attack else 18) + bob, 57, glow=attack)
+
+    # Pointed hat with a band in the player colour.
+    def hat(cx, tilt):
+        for i in range(13):
+            y = hy - 7 - i
+            half = max(0, 7 - i // 2)
+            x0 = cx - half + (tilt * i) // 12
+            c.rect(x0, y, x0 + 2 * half, y, HAT, lit=False)
+            c.put(x0, y, shade(HAT, 1.2))
+        c.ellipse(cx, hy - 6, 15, 3, shade(HAT, 0.9), lit=False)
+        c.rect(cx - 7, hy - 9, cx + 7, hy - 8, accent, lit=False)
+
+    if facing == "down":
+        c.ellipse(32, hy, 11, 10, SKIN)
+        c.rect(22, hy - 4, 24, hy + 6, (230, 230, 230))  # white hair
+        c.rect(40, hy - 4, 42, hy + 6, (230, 230, 230))
+        face(c, facing, hy)
+        hat(32, 3)
+    elif facing == "up":
+        c.ellipse(32, hy, 12, 10, (230, 230, 230))
+        hat(32, -3)
+    else:
+        c.ellipse(33, hy, 11, 10, SKIN)
+        hair_head(c, 33, hy, 11, 10, fringe_y=hy - 4, back_x=30, color=(230, 230, 230))
+        face(c, facing, hy)
+        hat(32, -4)
+
+    c.outline()
+    c.shadow(32, 59, 13, 3)
+    return c.img
+
+
+CLASSES = {"guardian": draw_guardian, "ranger": draw_ranger, "mystic": draw_mystic}
+
+
+def draw_class(name, accent, facing, pose):
+    leg_l = leg_r = 0
+    if pose == "walkA":
+        leg_l, leg_r = -2, 1
+    elif pose == "walkB":
+        leg_l, leg_r = 1, -2
+    bob = -1 if pose in ("walkA", "walkB") else 0
+    return CLASSES[name](accent, facing, pose, leg_l, leg_r, bob)
+
+
+def build_class_sheet(name, accent):
     sheet = Image.new("RGBA", (F * 4, F * 3), (0, 0, 0, 0))
     for row, facing in enumerate(("down", "up", "side")):
         for col, pose in enumerate(("idle", "walkA", "walkB", "attack")):
-            sheet.paste(draw_hero(tunic, facing, pose), (col * F, row * F))
+            sheet.paste(draw_class(name, accent, facing, pose), (col * F, row * F))
     return sheet
+
+
+def build_arrow():
+    """16 x 16, pointing right. The game rotates it."""
+    c = Canvas(16, 16)
+    for x in range(2, 12):
+        c.put(x, 8, WOOD)
+    for x, y in ((12, 8), (13, 8), (12, 7), (12, 9), (11, 7), (11, 9)):
+        c.put(x, y, STEEL)
+    for x, y in ((1, 7), (2, 7), (1, 9), (2, 9), (3, 7), (3, 9)):
+        c.put(x, y, (217, 87, 99))
+    c.outline()
+    return c.img
+
+
+def build_fireball():
+    """16 x 16 fireball with a short tail to the left (it flies right)."""
+    c = Canvas(16, 16)
+    c.ellipse(5, 8, 4, 3, (215, 50, 40), lit=False)
+    c.ellipse(9, 8, 5, 5, FLAME, lit=False)
+    c.ellipse(10, 7, 3, 3, FLAME_CORE, lit=False)
+    c.put(10, 6, (255, 255, 255, 255))
+    return c.img
 
 
 def draw_dummy(state):
@@ -291,14 +566,24 @@ def build_floor_tile():
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for i, tunic in enumerate(TUNICS):
-        build_hero_sheet(tunic).save(OUT / f"hero_{i}.png")
+    for old in OUT.glob("hero_*.png"):
+        old.unlink()  # replaced by one sheet per class
+    for name in CLASSES:
+        for i, accent in enumerate(TUNICS):
+            build_class_sheet(name, accent).save(OUT / f"{name}_{i}.png")
+    build_arrow().save(OUT / "arrow.png")
+    build_fireball().save(OUT / "fireball.png")
     build_dummy_sheet().save(OUT / "training_dummy.png")
     build_floor_tile().save(OUT / "floor_grass.png")
-    # Big preview for humans (not used by the game).
+    # Big preview for humans (not used by the game): each class, then the dummy and projectiles.
     preview = Image.new("RGBA", (F * 4, F * 4), (40, 52, 70, 255))
-    preview.alpha_composite(build_hero_sheet(TUNICS[0]), (0, 0))
-    preview.alpha_composite(build_dummy_sheet(), (0, F * 3))
+    for i, name in enumerate(CLASSES):
+        preview.alpha_composite(draw_class(name, TUNICS[i], "down", "idle"), (i * F, 0))
+        preview.alpha_composite(draw_class(name, TUNICS[i], "side", "attack"), (i * F, F))
+        preview.alpha_composite(draw_class(name, TUNICS[i], "up", "walkA"), (i * F, F * 2))
+    preview.alpha_composite(build_dummy_sheet().crop((0, 0, F, F)), (0, F * 3))
+    preview.alpha_composite(build_arrow(), (F + 24, F * 3 + 24))
+    preview.alpha_composite(build_fireball(), (F * 2 + 24, F * 3 + 24))
     preview.resize((F * 4 * 3, F * 4 * 3), Image.NEAREST).save(OUT.parent / "preview.png")
     print(f"Wrote sprites to {OUT}")
 

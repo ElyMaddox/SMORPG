@@ -17,7 +17,9 @@ namespace Smorpg.Game;
 ///
 /// Host (peer 1): owns the authoritative WorldSim, applies everyone's intents,
 /// and broadcasts snapshots 20 times a second plus a reliable event per hit,
-/// per ability and per character sheet change.
+/// per projectile fired, per ability and per character sheet change. Arrows
+/// and fireballs fly on the host; clients fly a copy for show and remove it
+/// when the host reports where it landed.
 ///
 /// Client: moves its own character locally (trusted among friends), sends the
 /// position to the host, sends intents (attack, ability, spend a point), and
@@ -164,7 +166,7 @@ public partial class GameSession : Node
 
         if (IsHost)
         {
-            _sim!.Tick(_clock);
+            foreach (var landed in _sim!.Tick(_clock)) BroadcastHit(landed);
             FlushCharacterChanges();
         }
         _hud.SetStatus(IsHost, _view.PlayerCount);
@@ -213,10 +215,20 @@ public partial class GameSession : Node
     private void HandleAttackRequest(long peerId)
     {
         if (peerId == 1) ApplyLocalHostMove(); // attack from where the host really is
-        var hit = _sim!.TryBasicAttack(peerId, _clock);
-        if (hit is null) return;
-        Rpc(MethodName.ReceiveAttack, Codec.Encode(hit.Value));
-        _view.ShowAttack(hit.Value);
+        var outcome = _sim!.TryAttack(peerId, _clock);
+        if (outcome is not { } o) return;
+        if (o.Hit is { } hit) BroadcastHit(hit);
+        if (o.Projectile is { } proj)
+        {
+            Rpc(MethodName.ReceiveProjectile, Codec.Encode(proj));
+            _view.SpawnProjectile(proj);
+        }
+    }
+
+    private void BroadcastHit(AttackEvent hit)
+    {
+        Rpc(MethodName.ReceiveAttack, Codec.Encode(hit));
+        _view.ShowAttack(hit);
         FlushCharacterChanges(); // a kill gives XP
     }
 
@@ -370,6 +382,13 @@ public partial class GameSession : Node
     {
         try { _view.ShowAttack(Codec.DecodeAttack(data)); }
         catch (Exception ex) { GD.PushWarning($"Bad attack event: {ex.Message}"); }
+    }
+
+    [Rpc(MultiplayerApi.RpcMode.Authority, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]
+    private void ReceiveProjectile(byte[] data)
+    {
+        try { _view.SpawnProjectile(Codec.DecodeProjectile(data)); }
+        catch (Exception ex) { GD.PushWarning($"Bad projectile: {ex.Message}"); }
     }
 
     [Rpc(MultiplayerApi.RpcMode.Authority, TransferMode = MultiplayerPeer.TransferModeEnum.Reliable)]

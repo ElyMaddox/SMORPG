@@ -26,6 +26,13 @@ public sealed class WorldSim
     /// <summary>Everyone within this distance of a defeated enemy gets the full XP (no kill stealing).</summary>
     public const float XpShareRadius = 480f;
 
+    /// <summary>Projectile speeds in game pixels per second.</summary>
+    public const float ArrowSpeed = 420f;
+    public const float FireballSpeed = 260f;
+
+    /// <summary>A projectile that has not landed after this long is dropped.</summary>
+    public const double ProjectileLifetime = 3.0;
+
     /// <summary>Extra distance allowed per move to absorb network jitter.</summary>
     public const float MoveSlack = 12f;
 
@@ -33,13 +40,17 @@ public sealed class WorldSim
     private readonly Dictionary<int, EnemyState> _enemies = new();
     private readonly HashSet<long> _changedCharacters = new();
     private readonly Random _rng;
+    private readonly List<ProjectileState> _projectiles = new();
     private int _nextEnemyId = 1;
+    private int _nextProjectileId = 1;
+    private double _lastTick = double.NaN;
     private uint _tick;
 
     public WorldSim(int seed = 12345) => _rng = new Random(seed);
 
     public IReadOnlyCollection<PlayerState> Players => _players.Values;
     public IReadOnlyCollection<EnemyState> Enemies => _enemies.Values;
+    public int ProjectilesInFlight => _projectiles.Count;
 
     public PlayerState? GetPlayer(long peerId) => _players.GetValueOrDefault(peerId);
     public EnemyState? GetEnemy(int id) => _enemies.GetValueOrDefault(id);
@@ -113,11 +124,12 @@ public sealed class WorldSim
 
     /// <summary>
     /// A player asked to basic-attack. The host auto-targets the nearest living
-    /// enemy within the player's class range, checks the cooldown and rolls
-    /// damage. Returns null when nothing happens (cooldown, nobody in range,
-    /// unknown player).
+    /// enemy within the player's class range and checks the cooldown. A melee
+    /// class hits at once; a Ranger fires an arrow and a Mystic a fireball,
+    /// which land in a later <see cref="Tick"/>. Returns null when nothing
+    /// happens (cooldown, nobody in range, unknown player).
     /// </summary>
-    public AttackEvent? TryBasicAttack(long peerId, double now)
+    public AttackOutcome? TryAttack(long peerId, double now)
     {
         if (!_players.TryGetValue(peerId, out var p)) return null;
         if (now < p.NextAttackTime) return null;
@@ -128,9 +140,72 @@ public sealed class WorldSim
         p.NextAttackTime = now + CombatRules.BasicAttackCooldown;
         p.Facing = FacingExtensions.FromDirection(target.Position - p.Position, p.Facing);
 
+        var kind = p.Character.Def.BasicProjectile;
+        if (kind != ProjectileKind.None)
+            return new AttackOutcome(null, Fire(p, kind, target, now, 1f, 0f, 0));
+
         var roll = CombatRules.RollBasicAttack(p.Stats, target.Stats, _rng);
         bool killed = ApplyDamage(target, roll.Amount, now);
-        return new AttackEvent(peerId, target.Id, roll.Amount, roll.IsCrit, target.Health, killed);
+        return new AttackOutcome(new AttackEvent(peerId, target.Id, roll.Amount, roll.IsCrit, target.Health, killed), null);
+    }
+
+    private ProjectileSpawn Fire(PlayerState p, ProjectileKind kind, EnemyState target, double now,
+        float multiplier, float bonusPct, double stunSeconds)
+    {
+        // Leave from the hands, not the feet.
+        var from = p.Position + new Vec2(0, -24);
+        var proj = new ProjectileState
+        {
+            Id = _nextProjectileId++,
+            OwnerPeerId = p.PeerId,
+            Kind = kind,
+            Position = from,
+            TargetEnemyId = target.Id,
+            Speed = kind == ProjectileKind.Fireball ? FireballSpeed : ArrowSpeed,
+            Stats = p.Stats,
+            Multiplier = multiplier,
+            BonusPct = bonusPct,
+            StunSeconds = stunSeconds,
+            ExpiresAt = now + ProjectileLifetime,
+        };
+        _projectiles.Add(proj);
+        return new ProjectileSpawn(proj.Id, p.PeerId, kind, from, target.Id, proj.Speed);
+    }
+
+    /// <summary>
+    /// Moves projectiles towards their targets and resolves the ones that
+    /// arrive. A projectile whose target is already down just fizzles.
+    /// </summary>
+    private List<AttackEvent> AdvanceProjectiles(double now, double dt)
+    {
+        var hits = new List<AttackEvent>();
+        for (int i = _projectiles.Count - 1; i >= 0; i--)
+        {
+            var proj = _projectiles[i];
+            if (!_enemies.TryGetValue(proj.TargetEnemyId, out var target) || !target.IsAlive || now >= proj.ExpiresAt)
+            {
+                _projectiles.RemoveAt(i);
+                continue;
+            }
+
+            // Aim at the body, not the feet.
+            var aim = target.Position + new Vec2(0, -20);
+            var toTarget = aim - proj.Position;
+            float step = proj.Speed * (float)dt;
+            if (toTarget.Length > step + 6f)
+            {
+                proj.Position += toTarget.ClampLength(step);
+                continue;
+            }
+
+            _projectiles.RemoveAt(i);
+            var roll = CombatRules.RollDamage(proj.Stats, target.Stats, proj.Multiplier, proj.BonusPct, _rng);
+            bool killed = ApplyDamage(target, roll.Amount, now);
+            if (!killed && proj.StunSeconds > 0) target.StunnedUntil = Math.Max(target.StunnedUntil, now + proj.StunSeconds);
+            hits.Add(new AttackEvent(proj.OwnerPeerId, target.Id, roll.Amount, roll.IsCrit, target.Health, killed, proj.Id));
+        }
+        hits.Reverse(); // oldest first
+        return hits;
     }
 
     /// <summary>
@@ -173,7 +248,15 @@ public sealed class WorldSim
         }
 
         var hits = new List<AbilityHit>();
-        if (ability.DealsDamage)
+        var projectiles = new List<ProjectileSpawn>();
+        if (ability.DealsDamage && ability.Projectile != ProjectileKind.None)
+        {
+            // Arrows and fireballs fly; their hits arrive later from Tick.
+            float bonus = p.Character.AbilityDamageBonus(ability.Id);
+            foreach (var e in targets)
+                projectiles.Add(Fire(p, ability.Projectile, e, now, ability.DamageMultiplier, bonus, ability.StunSeconds));
+        }
+        else if (ability.DealsDamage)
         {
             float bonus = p.Character.AbilityDamageBonus(ability.Id);
             foreach (var e in targets)
@@ -221,7 +304,7 @@ public sealed class WorldSim
 
         double cooldown = Math.Round(ability.Cooldown * p.Stats.CooldownScale, 2);
         p.AbilityReadyAt[ability.Id] = now + cooldown;
-        return new AbilityEvent(peerId, ability.Id, cooldown, hits.ToArray(), heals.ToArray(), buffed.ToArray());
+        return new AbilityEvent(peerId, ability.Id, cooldown, hits.ToArray(), heals.ToArray(), buffed.ToArray(), projectiles.ToArray());
     }
 
     /// <summary>Living enemies within range, nearest first.</summary>
@@ -330,9 +413,17 @@ public sealed class WorldSim
 
     // ---------------- Time ----------------
 
-    /// <summary>Advances timers (respawns, buffs). Call once per host frame.</summary>
-    public void Tick(double now)
+    /// <summary>
+    /// Advances time: projectiles fly and land, defeated enemies respawn, buffs
+    /// expire. Call once per host frame. Returns the projectile hits that
+    /// landed, for the host to broadcast.
+    /// </summary>
+    public IReadOnlyList<AttackEvent> Tick(double now)
     {
+        double dt = double.IsNaN(_lastTick) ? 0 : Math.Clamp(now - _lastTick, 0, 0.25);
+        _lastTick = now;
+        var hits = AdvanceProjectiles(now, dt);
+
         foreach (var e in _enemies.Values)
         {
             if (!e.IsAlive && now >= e.RespawnAt)
@@ -343,13 +434,14 @@ public sealed class WorldSim
             if (p.BuffList.RemoveAll(b => now >= b.ExpiresAt) > 0)
                 RecomputeStats(p);
         }
+        return hits;
     }
 
     public WorldSnapshot CreateSnapshot()
     {
         var players = _players.Values
             .OrderBy(p => p.PeerId)
-            .Select(p => new PlayerSnapshot(p.PeerId, p.Name, p.Position, p.Facing, p.Health, p.Stats.MaxHealth))
+            .Select(p => new PlayerSnapshot(p.PeerId, p.Name, p.Position, p.Facing, p.Health, p.Stats.MaxHealth, p.Character.Class))
             .ToArray();
         var enemies = _enemies.Values
             .OrderBy(e => e.Id)
