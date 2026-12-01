@@ -3,9 +3,10 @@
 A small online co-op action RPG for 2 to 6 friends: 2D pixel art, 3/4 top-down
 camera, one player hosts and everyone else joins. Built with **Godot 4 (.NET) and C#**.
 
-This is the first prototype (milestones M0/M1): two or more players connect by
-IP, walk around an arena, and hit training dummies together. The host decides
-every hit; clients just send what they want to do.
+This is the prototype: two or more players make characters, connect by IP,
+walk around an arena, and level up by hitting training dummies together. The
+host decides every hit, every XP gain and every point spent; clients just send
+what they want to do.
 
 ![Placeholder sprites](game/assets/preview.png)
 
@@ -37,8 +38,29 @@ The first open takes a minute while Godot imports the sprites.
 | --- | --- |
 | Move | WASD or arrow keys |
 | Attack (auto-targets the nearest enemy in reach) | Space or left click (hold to keep swinging) |
-| Skills | 1 to 4 (reserved, no skills yet) |
-| Leave the game | Esc |
+| Skills | 1 to 4 (hold to fire as soon as the cooldown ends) |
+| Character screen (stats, perks, skills) | C |
+| Leave the game (or close the character screen) | Esc |
+| Developer shortcut: +1 level | F9 (only when running from the Godot editor) |
+
+## Characters
+
+The first screen lets you create a character: pick a name and a class, and
+optionally place 5 starting attribute points. Characters are saved on your own
+PC (Windows: `%APPDATA%\Godot\app_userdata\SMORPG\characters\`) and you bring
+yours into any game you host or join. Progress saves automatically.
+
+| Class | Role | Main attribute | Basic attack reach |
+| --- | --- | --- | --- |
+| Guardian | Tank: sword and shield, area hits, stuns | STR | short (melee) |
+| Ranger | Ranged damage: bow, big single hits, crits | DEX | long |
+| Mystic | Healer: heals and buffs the party, fire magic | INT (WIS for heals) | medium |
+
+- **Level cap 50.** XP comes from defeating enemies; everyone nearby gets the full XP, so nobody steals kills.
+- **Attributes (D&D style):** STR, DEX, CON, INT, WIS, CHA. +2 points every level. Your main attribute adds 1 attack per point, CON adds health and defense, DEX adds crit chance, WIS adds healing, CHA shortens cooldowns. "Auto-assign" spends points for you.
+- **Perks:** 1 perk point every 2 levels (25 by level 50). Each class has 4 class perks plus 4 shared ones, including a level 30 capstone.
+- **Skills:** 6 per class, unlocked at levels 1, 4, 8, 13, 20 and 30. New skills drop into empty hotbar slots automatically; swap them on the Skills tab.
+- **Nothing is permanent:** you can take back any point, or reset everything, for free at any time.
 
 ### Host a game
 
@@ -66,6 +88,9 @@ launch arguments:
 
 Press F5 and both windows start already connected. From a terminal the same works with
 `godot --path game -- --host` and `godot --path game -- --join=127.0.0.1`.
+Quick starts use a throwaway level 1 character that is never saved; add
+`--class=ranger` or `--class=mystic` to pick its class (Guardian otherwise).
+Press F9 in either window to jump a level.
 
 ## How the code is organised
 
@@ -75,14 +100,16 @@ honest, makes the rules testable, and makes the later mobile port manageable.
 ```
 src/Smorpg.Core/          Plain C#, no Godot types. Unit tested.
   Rules/                  Stats, combat formulas, world constants
+  Progression/            Classes, attributes, XP and levels, perks, skills (Content.cs holds all the numbers), saves
   Sim/                    WorldSim: the host's authoritative world (players, enemies, hits, respawns)
   Net/                    Snapshot and event types + compact binary encoding
 tests/Smorpg.Core.Tests/  xUnit tests for Core
 game/                     The Godot project (open game/project.godot)
-  scripts/Main.cs         Host/join menu
+  scripts/Main.cs         Character select/create and host/join menu
+  scripts/CharacterStore.cs  Saves characters as JSON in Godot's user folder
   scripts/GameSession.cs  Network glue: RPCs between clients and the host
   scripts/Net/            NetTransport: the one class that creates the ENet peer
-  scripts/Presentation/   Sprites, animation, health bars, damage numbers, camera, HUD
+  scripts/Presentation/   Sprites, animation, health bars, damage numbers, camera, HUD, character screen
   scripts/Controls/       Key bindings mapped to intents (move, attack, skills)
   assets/sprites/         64 x 64 placeholder sprites (CC0)
 tools/                    generate_placeholder_art.py
@@ -94,7 +121,10 @@ tools/                    generate_placeholder_art.py
 - Each player moves their own character instantly and sends the position to the
   host 20 times a second. The host clamps impossible jumps and keeps everyone in the arena.
 - Clients send intents ("I want to attack"), never results ("I dealt 40 damage").
-- The host sends a world snapshot 20 times a second and a reliable message for every hit.
+- The host sends a world snapshot 20 times a second and a reliable message for every hit and skill.
+- Each player sends their saved character when they join. The host repairs anything invalid, then owns it:
+  XP, level ups and spending points all happen on the host, which sends the updated character sheet to everyone.
+  Clients compute the stats they show from that sheet with the same Core rules, and the owner saves it to disk.
 
 To swap ENet for Steam or Epic relays later, change `game/scripts/Net/NetTransport.cs`.
 

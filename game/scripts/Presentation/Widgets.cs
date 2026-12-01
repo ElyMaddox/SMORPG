@@ -52,50 +52,83 @@ public partial class DamageNumber : Label
     }
 }
 
-/// <summary>On-screen status line, controls hint and short messages.</summary>
-public partial class Hud : CanvasLayer
+/// <summary>Floating text (XP, heals, skill names) that rises and fades out.</summary>
+public partial class FloatingText : Label
 {
-    private Label _status = null!;
-    private Label _toast = null!;
-    private double _toastTimer;
+    public FloatingText() : this("", Colors.White) { }
+
+    public FloatingText(string text, Color color, int size = 9, double life = 0.9)
+    {
+        Text = text;
+        LabelSettings = Sprites.SmallLabel(color, size);
+        HorizontalAlignment = HorizontalAlignment.Center;
+        Size = new Vector2(120, 14);
+        Life = life;
+    }
+
+    public double Life { get; }
 
     public override void _Ready()
     {
-        _status = new Label { Position = new Vector2(6, 4), LabelSettings = Sprites.SmallLabel(Colors.White, 10) };
-        AddChild(_status);
+        Position -= Size / 2;
+        var tween = CreateTween().SetParallel();
+        tween.TweenProperty(this, "position:y", Position.Y - 20, Life)
+            .SetTrans(Tween.TransitionType.Quad).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(this, "modulate:a", 0f, Life / 2).SetDelay(Life / 2);
+        tween.Chain().TweenCallback(Callable.From(QueueFree));
+    }
+}
 
-        AddChild(new Label
-        {
-            Text = "WASD move  ·  Space / click attack  ·  Esc leave",
-            LabelSettings = Sprites.SmallLabel(new Color("cbdbfc"), 8),
-            Position = new Vector2(6, 344),
-        });
+/// <summary>An expanding circle that shows where an area skill landed.</summary>
+public partial class RingEffect : Node2D
+{
+    private readonly float _radius;
+    private readonly Color _color;
 
-        _toast = new Label
-        {
-            LabelSettings = Sprites.SmallLabel(new Color("ffe680"), 10),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Size = new Vector2(640, 14),
-            Position = new Vector2(0, 24),
-        };
-        AddChild(_toast);
+    public RingEffect() : this(32, Colors.White) { }
+
+    public RingEffect(float radius, Color color)
+    {
+        _radius = radius;
+        _color = color;
     }
 
-    public void SetStatus(bool isHost, int players) =>
-        _status.Text = $"{(isHost ? "Hosting" : "Connected")}  ·  {players} player{(players == 1 ? "" : "s")}";
-
-    public void ShowToast(string text)
+    public override void _Ready()
     {
-        if (_toast is null) { CallDeferred(MethodName.ShowToast, text); return; }
-        _toast.Text = text;
-        _toast.Modulate = Colors.White;
-        _toastTimer = 4;
+        Scale = new Vector2(0.6f, 0.6f);
+        var tween = CreateTween().SetParallel();
+        tween.TweenProperty(this, "scale", Vector2.One, 0.25).SetEase(Tween.EaseType.Out);
+        tween.TweenProperty(this, "modulate:a", 0f, 0.35).SetDelay(0.15);
+        tween.Chain().TweenCallback(Callable.From(QueueFree));
     }
 
-    public override void _Process(double delta)
+    public override void _Draw()
     {
-        if (_toastTimer <= 0) return;
-        _toastTimer -= delta;
-        if (_toastTimer < 1) _toast.Modulate = new Color(1, 1, 1, (float)Mathf.Max(_toastTimer, 0));
+        // Squashed vertically to match the 3/4 top-down view.
+        DrawSetTransform(Vector2.Zero, 0, new Vector2(1f, 0.6f));
+        DrawCircle(Vector2.Zero, _radius, new Color(_color, 0.18f));
+        DrawArc(Vector2.Zero, _radius, 0, Mathf.Tau, 48, _color, 2f);
+    }
+}
+
+/// <summary>A thin horizontal bar (XP, cooldowns).</summary>
+public partial class Bar : Control
+{
+    private float _fraction;
+    public Color Fill { get; set; } = new("5fcde4");
+
+    public void Set(float fraction)
+    {
+        fraction = Mathf.Clamp(fraction, 0, 1);
+        if (Mathf.IsEqualApprox(fraction, _fraction)) return;
+        _fraction = fraction;
+        QueueRedraw();
+    }
+
+    public override void _Draw()
+    {
+        DrawRect(new Rect2(Vector2.Zero, Size), new Color("140c1c"));
+        DrawRect(new Rect2(Vector2.One, Size - Vector2.One * 2), new Color("222034"));
+        DrawRect(new Rect2(Vector2.One, new Vector2(Mathf.Round((Size.X - 2) * _fraction), Size.Y - 2)), Fill);
     }
 }

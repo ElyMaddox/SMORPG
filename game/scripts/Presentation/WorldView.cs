@@ -3,6 +3,7 @@ using System.Linq;
 using Godot;
 using Smorpg.Core;
 using Smorpg.Core.Net;
+using Smorpg.Core.Progression;
 using Smorpg.Core.Rules;
 using Smorpg.Core.Sim;
 
@@ -20,6 +21,7 @@ public partial class WorldView : Node2D
 
     private readonly Dictionary<long, PlayerView> _players = new();
     private readonly Dictionary<int, EnemyView> _enemies = new();
+    private readonly Dictionary<long, (int Level, string ClassName)> _info = new();
     private Node2D _entities = null!;
     private Node2D _effects = null!;
     private Camera2D _camera = null!;
@@ -105,6 +107,7 @@ public partial class WorldView : Node2D
                 view = new PlayerView(p.PeerId, p.Name, isLocal) { Position = p.Position.ToGodot() };
                 _players.Add(p.PeerId, view);
                 _entities.AddChild(view);
+                if (_info.TryGetValue(p.PeerId, out var info)) view.SetInfo(info.Level, info.ClassName);
                 if (isLocal) _camera.Position = view.Position;
             }
 
@@ -159,6 +162,73 @@ public partial class WorldView : Node2D
         };
         _effects.AddChild(number);
     }
+
+    /// <summary>Level and class for a player's name tag. May arrive before the player is drawn.</summary>
+    public void SetCharacterInfo(long peerId, int level, string className)
+    {
+        _info[peerId] = (level, className);
+        if (_players.TryGetValue(peerId, out var view)) view.SetInfo(level, className);
+    }
+
+    public void ShowFloatingText(long peerId, string text, Color color, int size = 9)
+    {
+        if (!_players.TryGetValue(peerId, out var view)) return;
+        _effects.AddChild(new FloatingText(text, color, size) { Position = view.Position + new Vector2(0, -84) });
+    }
+
+    public void ShowLevelUp(long peerId)
+    {
+        if (!_players.TryGetValue(peerId, out var view)) return;
+        _effects.AddChild(new FloatingText("LEVEL UP!", new Color("ffe680"), 12, life: 1.6) { Position = view.Position + new Vector2(0, -90) });
+        _effects.AddChild(new RingEffect(40, new Color("ffe680")) { Position = view.Position });
+    }
+
+    /// <summary>Shows a skill the host already resolved: name, area ring, damage, heals and buffs.</summary>
+    public void ShowAbility(AbilityEvent e)
+    {
+        var ability = GameContent.Ability(e.AbilityId);
+        _players.TryGetValue(e.CasterPeerId, out var caster);
+
+        EnemyView? firstTarget = null;
+        foreach (var hit in e.Hits)
+        {
+            if (!_enemies.TryGetValue(hit.EnemyId, out var enemy)) continue;
+            firstTarget ??= enemy;
+            enemy.PlayHit(hit.HealthAfter);
+            _effects.AddChild(new DamageNumber(hit.Damage, hit.IsCrit, e.CasterPeerId == _localPeer)
+            {
+                Position = enemy.Position + new Vector2((float)GD.RandRange(-8, 8), -56),
+            });
+        }
+
+        if (caster is not null)
+        {
+            if (e.Hits.Length > 0) caster.PlayAttack(firstTarget?.Position);
+            if (ability is not null)
+                _effects.AddChild(new FloatingText(ability.Name, ClassColor(ability.Class), 9) { Position = caster.Position + new Vector2(0, -84) });
+        }
+
+        if (ability is { Radius: > 0 })
+        {
+            Vector2? centre = ability.Targeting == AbilityTargeting.AroundSelf ? caster?.Position : firstTarget?.Position;
+            if (centre is { } c)
+                _effects.AddChild(new RingEffect(ability.Radius, ClassColor(ability.Class)) { Position = c });
+        }
+
+        foreach (var heal in e.Heals)
+            if (heal.Amount > 0) ShowFloatingText(heal.PeerId, $"+{heal.Amount}", new Color("6abe30"), 10);
+
+        foreach (long id in e.Buffed)
+            if (ability is not null && id != e.CasterPeerId)
+                ShowFloatingText(id, ability.Buff == BuffKind.DefensePct ? "Defense up" : "Damage up", new Color("9bd4ff"), 8);
+    }
+
+    private static Color ClassColor(CharacterClass c) => c switch
+    {
+        CharacterClass.Guardian => new Color("ff9b3d"),
+        CharacterClass.Ranger => new Color("99e550"),
+        _ => new Color("d77bba"),
+    };
 }
 
 /// <summary>Conversions between the Core vector type and Godot's.</summary>
