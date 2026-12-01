@@ -109,7 +109,9 @@ public partial class Main : Node
         bg.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         _menuLayer.AddChild(bg);
 
-        var center = new CenterContainer();
+        // Smaller default text: the 640x360 canvas is scaled up, and text is
+        // drawn at the window's real resolution, so it stays sharp.
+        var center = new CenterContainer { Theme = new Theme { DefaultFontSize = 11 } };
         center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         _menuLayer.AddChild(center);
 

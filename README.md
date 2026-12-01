@@ -104,7 +104,7 @@ To swap ENet for Steam or Epic relays later, change `game/scripts/Net/NetTranspo
 | --- | --- |
 | Character frames | 64 x 64 px (body about 40 to 52 px tall); bosses up to 128 x 128 |
 | Tiles | 32 x 32 px |
-| Game resolution | 640 x 360, scaled by whole numbers (3x to 1080p), nearest filtering |
+| Game resolution | 640 x 360 canvas, scaled by whole numbers (3x to 1080p), nearest filtering; text is drawn at the real screen resolution so it stays sharp |
 | Outline and light | Dark 1 px outline, light from the top left |
 
 Sprite sheet layout for heroes (`hero_N.png`, one per player colour): 4 columns
