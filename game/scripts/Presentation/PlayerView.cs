@@ -1,5 +1,6 @@
 using Godot;
 using Smorpg.Core;
+using Smorpg.Core.Progression;
 
 namespace Smorpg.Game.Presentation;
 
@@ -11,6 +12,9 @@ public partial class PlayerView : Node2D
     private readonly bool _isLocal;
     private readonly Sprite2D _sprite;
     private readonly HealthBar _bar;
+    private readonly Label _label;
+    private readonly string _name;
+    private readonly bool _isLocalName;
     private Vector2 _remoteTarget;
     private bool _walking;
     private double _animTime;
@@ -18,9 +22,9 @@ public partial class PlayerView : Node2D
     private Vector2 _lastPosition;
 
     // Godot needs a parameterless constructor (for example on hot reload).
-    public PlayerView() : this(0, "", false) { }
+    public PlayerView() : this(0, "", false, CharacterClass.Guardian) { }
 
-    public PlayerView(long peerId, string name, bool isLocal)
+    public PlayerView(long peerId, string name, bool isLocal, CharacterClass cls)
     {
         _isLocal = isLocal;
         Name = $"Player_{peerId}";
@@ -29,7 +33,7 @@ public partial class PlayerView : Node2D
         int variant = peerId == 1 ? 0 : (int)(1 + (peerId % (Sprites.HeroVariants - 1)));
         _sprite = new Sprite2D
         {
-            Texture = Sprites.Hero(variant),
+            Texture = Sprites.Hero(cls, variant),
             Hframes = Sprites.HeroColumns,
             Vframes = Sprites.HeroRows,
             Offset = new Vector2(0, -Sprites.FeetOffset),
@@ -39,7 +43,9 @@ public partial class PlayerView : Node2D
         _bar = new HealthBar { Position = new Vector2(-14, -62), Width = 28 };
         AddChild(_bar);
 
-        var label = new Label
+        _name = name;
+        _isLocalName = isLocal;
+        _label = new Label
         {
             Text = isLocal ? $"{name} (you)" : name,
             LabelSettings = Sprites.SmallLabel(isLocal ? new Color("ffe680") : Colors.White),
@@ -47,7 +53,14 @@ public partial class PlayerView : Node2D
             Size = new Vector2(96, 12),
             Position = new Vector2(-48, -76),
         };
-        AddChild(label);
+        AddChild(_label);
+    }
+
+    /// <summary>Shows level and class in the name tag, e.g. "Lv 7 Ely".</summary>
+    public void SetInfo(int level, string className)
+    {
+        _label.Text = $"Lv {level} {_name}{(_isLocalName ? " (you)" : "")}";
+        _label.TooltipText = className;
     }
 
     public Facing Facing { get; set; } = Facing.Down;

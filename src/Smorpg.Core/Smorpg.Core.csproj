@@ -10,4 +10,7 @@
     <RootNamespace>Smorpg.Core</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Smorpg.Core.Tests" />
+  </ItemGroup>
 </Project>
