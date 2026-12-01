@@ -1,0 +1,16 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <!--
+    Godot presentation layer: scenes, input, rendering and networking glue.
+    Game rules live in ../src/Smorpg.Core and must not reference Godot.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <RootNamespace>Smorpg.Game</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../src/Smorpg.Core/Smorpg.Core.csproj" />
+  </ItemGroup>
+</Project>
